@@ -1907,6 +1907,19 @@ void CanvasView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
     // s010 m4: which mip: 1/2^level >= zoom (level 0: the tile itself).
     int level = 0;
     while (level < kMips && std::ldexp(1.0, -(level + 1)) >= m_zoom - 1e-9) ++level;
+    // s100: the tiles go into one group, each painted SOURCE and reaching one
+    // pixel into its right / lower neighbour (PAD gives the edge pixel). GTK
+    // records this drawing and replays it at the screen's scale; at a
+    // fractional scale (125 - 175 %) the s030 device-snapped clips no longer
+    // met on replay and the checkerboard showed as a faint grid every 256 px
+    // (Scott, s100, 34 %). Overlapped, there is no gap to show; SOURCE keeps a
+    // translucent picture from doubling at the overlap; the group then goes
+    // over the checkerboard once.
+    cr->save();
+    cr->rectangle(vx0, vy0, vx1 - vx0, vy1 - vy0);
+    cr->clip();
+    cr->push_group();
+    cr->set_operator(Cairo::Context::Operator::SOURCE);
     for (int row = r0; row <= r1; ++row)
         for (int col = c0; col <= c1; ++col) {
             const Held& t = m_grid[static_cast<std::size_t>(row) * static_cast<std::size_t>(m_cols) + static_cast<std::size_t>(col)];
@@ -1928,14 +1941,9 @@ void CanvasView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
                 sh = src->get_height();
             }
             cr->save();
-            // s030: the clip snapped to DEVICE pixels, not antialiased. On a
-            // fractionally scaled screen (125 / 150 / 175 %) a whole logical
-            // pixel falls between device pixels: each neighbour's clip half
-            // covered the shared edge, and the checkerboard showed through
-            // as a thin grid (Scott, on Fedora; reproduced in cairo at 1.25 -
-            // 1.75). Unantialiased, both sides round the same way: no seam.
-            cr->set_antialias(Cairo::Antialias::ANTIALIAS_NONE);
-            cr->rectangle(tx0, ty0, tx1 - tx0, ty1 - ty0);
+            // s100: one pixel over into the next tile (not past the sheet).
+            const double ox = tx1 < x1 ? 1 : 0, oy = ty1 < y1 ? 1 : 0;
+            cr->rectangle(tx0, ty0, tx1 - tx0 + ox, ty1 - ty0 + oy);
             cr->clip();
             cr->translate(tx0, ty0);
             cr->scale((tx1 - tx0) / sw, (ty1 - ty0) / sh);
@@ -1946,6 +1954,10 @@ void CanvasView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
             cr->paint();
             cr->restore();
         }
+    cr->pop_group_to_source();
+    cr->set_operator(Cairo::Context::Operator::OVER);
+    cr->paint();
+    cr->restore();
     draw_hints(cr);  // s037: Isolate's strokes, under the outline
     draw_path(cr);   // s035 -- under the ants, so a path loaded as the selection still shows its ants
     draw_ants(cr, w, h);
