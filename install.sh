@@ -4,7 +4,7 @@
 #   ./install.sh                 for you only: ~/.local (no sudo)
 #   ./install.sh --system        for everyone: /usr/local (asks for sudo)
 #   ./install.sh --prefix DIR    anywhere else (sudo if DIR isn't yours)
-#   ./install.sh --build         build first (./build.sh), then install
+#   ./install.sh --build         build Release first, then install
 #
 # What goes in (and nothing else -- the icons and stylesheet ride inside
 # the binary):
@@ -42,11 +42,14 @@ while (( $# )); do
 done
 prefix="${prefix%/}"
 
-if (( build )); then ./build.sh; fi
-BIN="$SRC/build/klimt"
-THUMB="$SRC/build/klimt-thumbnailer"
+if (( build )); then
+    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release -j "$(nproc)"
+fi
+BIN="$SRC/build-release/klimt"
+THUMB="$SRC/build-release/klimt-thumbnailer"
 if [[ ! -x "$BIN" || ! -x "$THUMB" ]]; then
-    echo "No build/klimt here -- run ./build.sh first (or ./install.sh --build)." >&2
+    echo "No build-release/klimt here -- run ./install.sh --build." >&2
     exit 1
 fi
 

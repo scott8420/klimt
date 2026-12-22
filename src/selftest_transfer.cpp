@@ -138,4 +138,30 @@ void selftest_transfer(const Check& check) {
         je.undo(); je.undo();
         check("copy_to: undone, as it was", e.count() == n0 && e.check().empty(), "");
     }
+    // s100a: alpha put on or taken off (every JPEG opened gains one) copies the
+    // stored bytes: each colour exactly as it was, a gained alpha opaque.
+    for (const auto depth : {P::Depth::U8, P::Depth::U16})
+        for (const auto mode : {P::Mode::Gray, P::Mode::RGB, P::Mode::CMYK, P::Mode::Lab})
+            for (const bool gain : {true, false}) {
+                const P::Format from{depth, mode, !gain}, to{depth, mode, gain};
+                std::uint32_t seed = 12345;
+                const auto m = P::TileMap(from, 300, 270).paint({0, 0, 300, 270}, [&](int, int, const P::Px&) {
+                    P::Px p{};
+                    for (int k = 0; k < from.channels(); ++k) {
+                        seed = seed * 1664525u + 1013904223u;
+                        p.c[static_cast<std::size_t>(k)] = static_cast<float>(seed >> 16) / 65535.f;
+                    }
+                    return p;
+                });
+                const auto got = T::converted(m, to);
+                bool same = got.format() == to && got.width() == 300 && got.height() == 270;
+                for (int y = 0; same && y < 270; ++y)
+                    for (int x = 0; same && x < 300; ++x) {
+                        const auto o = m.get(x, y), g = got.get(x, y);
+                        for (int k = 0; k < to.colour_channels(); ++k) same = same && o.c[static_cast<std::size_t>(k)] == g.c[static_cast<std::size_t>(k)];
+                        if (gain) same = same && g.c[static_cast<std::size_t>(to.colour_channels())] == 1.f;
+                    }
+                check(std::string("converted: ") + (gain ? "alpha gained" : "alpha dropped") + ", every colour exact -- " +
+                          std::to_string(from.bytes_per_pixel()) + " -> " + std::to_string(to.bytes_per_pixel()) + " bytes", same, "");
+            }
 }

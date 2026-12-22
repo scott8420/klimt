@@ -5,6 +5,7 @@
 #include "core/Text.hpp"     // s046
 
 #include <algorithm>
+#include <cstring>
 
 namespace klimt::core::transfer {
 
@@ -21,10 +22,39 @@ pixel::Px convert_px(const pixel::Px& p, const pixel::Format& from, const pixel:
         for (int k = 0; k < to.channels(); ++k) out.c[static_cast<std::size_t>(k)] = std::clamp(out.c[static_cast<std::size_t>(k)], 0.f, 1.f);
     return out;
 }
+// 8 / 16-bit, same mode: an opaque alpha put on the end of each pixel, or the
+// alpha taken off. Exactly what the float road gives (selftest_transfer).
+template <std::size_t From, std::size_t To>
+void realpha_run(const std::uint8_t* in, std::uint8_t* out) {
+    constexpr std::size_t kColour = From < To ? From : To;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(pixel::kTile) * pixel::kTile; ++i, in += From, out += To)
+        std::memcpy(out, in, kColour);   // `out` arrives as 0xff: a gained alpha is opaque
+}
+pixel::TileMap::TileRef realpha(const pixel::Tile& t, const pixel::Format& to) {
+    const auto fb = static_cast<std::size_t>(t.format().bytes_per_pixel()), tb = static_cast<std::size_t>(to.bytes_per_pixel());
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(pixel::kTile) * pixel::kTile * tb, 0xff);
+    const std::uint8_t* in = t.data();
+    if      (fb == 3 && tb == 4) realpha_run<3, 4>(in, out.data());     // RGB 8, Lab 8
+    else if (fb == 4 && tb == 3) realpha_run<4, 3>(in, out.data());
+    else if (fb == 1 && tb == 2) realpha_run<1, 2>(in, out.data());     // Gray 8
+    else if (fb == 2 && tb == 1) realpha_run<2, 1>(in, out.data());
+    else if (fb == 4 && tb == 5) realpha_run<4, 5>(in, out.data());     // CMYK 8
+    else if (fb == 5 && tb == 4) realpha_run<5, 4>(in, out.data());
+    else {                                                             // the 16-bit ones
+        const std::size_t n = std::min(fb, tb);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(pixel::kTile) * pixel::kTile; ++i)
+            std::memcpy(out.data() + i * tb, in + i * fb, n);
+    }
+    return pixel::Tile::from_bytes(to, std::move(out));
+}
 pixel::TileMap::TileRef convert_tile(const pixel::TileMap::TileRef& t, const pixel::Format& to) {
     if (!t) return nullptr;
     const auto& from = t->format();
     if (t->is_uniform()) return pixel::Tile::uniform(to, convert_px(t->get(0, 0), from, to));
+    // s100a: only the alpha differs (every JPEG that opens gains one): the
+    // stored colour bytes copied as they are, not through float a pixel at a time.
+    if (from.mode == to.mode && from.depth == to.depth && from.alpha != to.alpha && to.depth != pixel::Depth::F32)
+        return realpha(*t, to);
     pixel::TileWriter w(to, pixel::transparent());
     for (int y = 0; y < pixel::kTile; ++y)
         for (int x = 0; x < pixel::kTile; ++x) w.set(x, y, convert_px(t->get(x, y), from, to));

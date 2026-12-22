@@ -12,6 +12,10 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
+# s100a: the pixel loops round millions of floats. Klimt never reads errno
+# after a math call, and without that promise GCC can't inline lround.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-math-errno>)
+
 # Faster builds, each tool only when it's installed (none is required) --
 # carried from Composix s194.
 #  ccache  -- a rebuild of an unchanged file is a cache hit, even after
@@ -45,6 +49,16 @@ if(KLIMT_LINKER_USE AND NOT KLIMT_LINKER_USE STREQUAL "bfd")
     if(KLIMT_HAS_LD_${KLIMT_LINKER_USE})
         add_link_options("-fuse-ld=${KLIMT_LINKER_USE}")
         message(STATUS "linker: ${KLIMT_LINKER_USE}")
+    endif()
+endif()
+
+# s100a: Release also optimises across files (LTO): the per-pixel calls sit in
+# libs/pixel. Not with GCC + lld -- lld can't read GCC's LTO objects.
+if(NOT (KLIMT_LINKER_USE STREQUAL "lld" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT KLIMT_IPO OUTPUT KLIMT_IPO_WHY LANGUAGES CXX)
+    if(KLIMT_IPO)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
     endif()
 endif()
 
@@ -171,6 +185,7 @@ if(KLIMT_FAST_PIXELS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
                                 src/core/Move.cpp src/core/Selection.cpp src/core/Transform.cpp src/core/Liquify.cpp src/core/Magnetic.cpp src/core/Gradient.cpp
                                 src/core/Adjust.cpp src/core/Lut.cpp src/core/Filter.cpp src/core/Heal.cpp src/core/StylesRender.cpp src/core/Fade.cpp src/core/Patterns.cpp
                                 src/core/Path.cpp src/core/Paths.cpp src/core/Trace.cpp src/core/Isolate.cpp src/core/Matte.cpp
+                                src/core/Transfer.cpp   # s100a: every opened JPEG goes through it
                                 PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 # s007: libzip writes and reads the .klimt container (Fedora: libzip-devel).
