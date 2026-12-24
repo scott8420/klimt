@@ -2,6 +2,7 @@
 # Klimt install (s001, from Composix s331). Puts the built app where the desktop finds it:
 #
 #   ./install.sh                 for you only: ~/.local (no sudo)
+#   ./install.sh --release       the same as --build (it always builds a release)
 #   ./install.sh --system        for everyone: /usr/local (asks for sudo)
 #   ./install.sh --prefix DIR    anywhere else (sudo if DIR isn't yours)
 #   ./install.sh --build         build Release first, then install
@@ -34,8 +35,8 @@ while (( $# )); do
         --system) prefix="/usr/local" ;;
         --prefix) shift; [[ $# -gt 0 ]] || { echo "--prefix needs a folder" >&2; exit 1; }; prefix="$1" ;;
         --prefix=*) prefix="${1#--prefix=}" ;;
-        --build) build=1 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --build|--release) build=1 ;;
+        -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1  (try --help)" >&2; exit 1 ;;
     esac
     shift
