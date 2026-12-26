@@ -66,19 +66,6 @@ CanvasView::CanvasView() {
     set_hexpand(true);
     set_vexpand(true);
     set_focusable(true);
-    set_draw_func(sigc::mem_fun(*this, &CanvasView::draw));
-
-    // The checkerboard: one 2 x 2-cell tile, repeated by Cairo.
-    m_checker = Cairo::ImageSurface::create(Cairo::Surface::Format::RGB24, 20, 20);
-    {
-        auto c = Cairo::Context::create(m_checker);
-        c->set_source_rgb(0.96, 0.96, 0.96);
-        c->paint();
-        c->set_source_rgb(0.80, 0.80, 0.80);
-        c->rectangle(10, 0, 10, 10);
-        c->rectangle(0, 10, 10, 10);
-        c->fill();
-    }
 
     // A click takes the keyboard; the Zoom tool zooms where it clicks.
     auto click = Gtk::GestureClick::create();
@@ -658,6 +645,7 @@ void CanvasView::set_document(int width, int height) {
     m_rows = (m_ih + kTile - 1) / kTile;
     m_grid.assign(static_cast<std::size_t>(m_cols) * static_cast<std::size_t>(m_rows), Held{});
     if (resized) fit();
+    ++m_pixels_at;
     queue_draw();
 }
 
@@ -684,6 +672,7 @@ void CanvasView::set_preview(int level, int w, int h, const std::vector<std::uin
         hd.h = th;
         hd.preview = surf;
     }
+    ++m_pixels_at;
     queue_draw();
 }
 
@@ -716,6 +705,7 @@ void CanvasView::set_tiles(const std::vector<Tile>& tiles) {
             if (m.argb && m.w > 0 && m.h > 0 && m.argb->size() >= static_cast<std::size_t>(m.w) * static_cast<std::size_t>(m.h))
                 h.mips.push_back(surface_of(*m.argb, m.w, m.h));
     }
+    ++m_pixels_at;
     queue_draw();
 }
 
@@ -950,117 +940,17 @@ void CanvasView::update_cursor() {
 void CanvasView::set_outline(std::shared_ptr<const core::select::Ants> ants) {
     m_ants = (ants && !ants->empty()) ? std::move(ants) : nullptr;
     m_ants_asked = -1;
-    // March while there is something to march: a dash step every 120 ms.
+    m_chains.clear();
+    m_march.valid = false;
+    // March while there is something to march, and only while some is in view.
     if (m_ants && !m_ant_timer.connected())
         m_ant_timer = Glib::signal_timeout().connect([this] {
-            m_ant_phase = std::fmod(m_ant_phase + 1, 8);
-            queue_draw();
+            m_ant_phase = std::fmod(m_ant_phase + 1.5, kAntPeriod);
+            if (m_march.any) queue_draw();
             return true;
-        }, 120);
+        }, 100);
     if (!m_ants && m_ant_timer.connected()) m_ant_timer.disconnect();
     queue_draw();
-}
-
-void CanvasView::draw_ants(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
-    if (!m_ants) return;
-    cr->save();
-    cr->set_line_width(1);
-    cr->set_antialias(Cairo::Antialias::ANTIALIAS_NONE);
-    // On whole device pixels (+0.5: a 1 px line sits on the pixel, crisp).
-    const auto sx = [&](int x) { return std::round(to_screen_x(x + m_ants_dx)) + 0.5; };   // s016: + the patch's drag
-    const auto sy = [&](int y) { return std::round(to_screen_y(y + m_ants_dy)) + 0.5; };
-    // s049: the zoom wants ants at another level -- ask once; keep these up.
-    const int want = ants_level();
-    if (want != m_ants->level && want != m_ants_asked) {
-        m_ants_asked = want;
-        Glib::signal_idle().connect_once([this] { m_ants_level_signal.emit(); });
-    }
-    // s049: only the buckets the view shows (image coords, the drag undone).
-    const int ix0 = static_cast<int>(std::floor(std::min(to_image_x(0), to_image_x(w)))) - m_ants_dx - 1;
-    const int iy0 = static_cast<int>(std::floor(std::min(to_image_y(0), to_image_y(h)))) - m_ants_dy - 1;
-    const int ix1 = static_cast<int>(std::ceil(std::max(to_image_x(0), to_image_x(w)))) - m_ants_dx + 1;
-    const int iy1 = static_cast<int>(std::ceil(std::max(to_image_y(0), to_image_y(h)))) - m_ants_dy + 1;
-    std::size_t n = 0;
-    m_ants->visit({ix0, iy0, ix1 - ix0, iy1 - iy0}, [&](const core::select::Seg& s) {
-        const double x0 = sx(s.x0), y0 = sy(s.y0), x1 = sx(s.x1), y1 = sy(s.y1);
-        if (std::max(x0, x1) < -1 || std::min(x0, x1) > w + 1 || std::max(y0, y1) < -1 || std::min(y0, y1) > h + 1) return;
-        cr->move_to(x0, y0);
-        cr->line_to(x1, y1);
-        ++n;
-    });
-    if (n) {
-        cr->set_source_rgb(1, 1, 1);
-        cr->stroke_preserve();
-        cr->set_source_rgb(0, 0, 0);
-        cr->set_dash(std::vector<double>{4, 4}, m_ant_phase);
-        cr->stroke();
-    }
-    cr->restore();
-}
-
-// The marquee / lasso while it's dragged: the same ants, not yet marching.
-void CanvasView::draw_rubber(const Cairo::RefPtr<Cairo::Context>& cr) {
-    if (!m_rubber || m_drag.pts.empty()) return;
-    cr->save();
-    cr->set_line_width(1);
-    const auto& a = m_drag.pts.front();
-    if (m_drag.kind == Shape::Kind::Lasso && m_mag_on) {   // s079: the outline, the anchors, the start
-        const auto pts = m_mag.points();
-        if (pts.empty()) { cr->restore(); return; }
-        cr->move_to(to_screen_x(pts.front().x), to_screen_y(pts.front().y));
-        for (const auto& p : pts) cr->line_to(to_screen_x(p.x), to_screen_y(p.y));
-        cr->set_source_rgb(1, 1, 1);
-        cr->stroke_preserve();
-        cr->set_source_rgb(0, 0, 0);
-        cr->set_dash(std::vector<double>{4, 4}, 0);
-        cr->stroke();
-        cr->unset_dash();
-        for (const auto& a : m_mag.anchors()) {
-            cr->rectangle(std::round(to_screen_x(a.x)) - 2.5, std::round(to_screen_y(a.y)) - 2.5, 5, 5);
-            cr->set_source_rgb(1, 1, 1);
-            cr->fill_preserve();
-            cr->set_source_rgb(0, 0, 0);
-            cr->stroke();
-        }
-        const double sx = std::round(to_screen_x(pts.front().x)) + 0.5, sy = std::round(to_screen_y(pts.front().y)) + 0.5;
-        cr->arc(sx, sy, 4.5, 0, 2 * M_PI);   // the start: a click there closes
-        cr->set_source_rgb(1, 1, 1);
-        cr->stroke();
-        cr->restore();
-        return;
-    }
-    if (m_drag.kind == Shape::Kind::Lasso) {   // s038: the trace, and Alt's band to the pointer
-        const auto& pts = m_lasso.points();
-        if (pts.empty()) { cr->restore(); return; }
-        cr->move_to(to_screen_x(pts.front().x), to_screen_y(pts.front().y));
-        for (const auto& p : pts) cr->line_to(to_screen_x(p.x), to_screen_y(p.y));
-        if (m_lasso.straight()) {
-            const auto t = m_lasso.tip();
-            cr->line_to(to_screen_x(t.x), to_screen_y(t.y));
-            // the start, as a target: a click there closes
-            const double sx = std::round(to_screen_x(pts.front().x)) + 0.5, sy = std::round(to_screen_y(pts.front().y)) + 0.5;
-            cr->move_to(sx + 3.5, sy);
-            cr->arc(sx, sy, 3.5, 0, 2 * M_PI);
-        }
-    } else if (m_drag.pts.size() >= 2) {
-        const auto& b = m_drag.pts.back();
-        const double x0 = std::round(to_screen_x(std::min(a.x, b.x))) + 0.5, y0 = std::round(to_screen_y(std::min(a.y, b.y))) + 0.5;
-        const double x1 = std::round(to_screen_x(std::max(a.x, b.x))) + 0.5, y1 = std::round(to_screen_y(std::max(a.y, b.y))) + 0.5;
-        if (m_drag.kind == Shape::Kind::Rect) cr->rectangle(x0, y0, x1 - x0, y1 - y0);
-        else if (x1 > x0 && y1 > y0) {
-            cr->save();
-            cr->translate((x0 + x1) / 2, (y0 + y1) / 2);
-            cr->scale((x1 - x0) / 2, (y1 - y0) / 2);
-            cr->arc(0, 0, 1, 0, 2 * M_PI);
-            cr->restore();
-        }
-    }
-    cr->set_source_rgb(1, 1, 1);
-    cr->stroke_preserve();
-    cr->set_source_rgb(0, 0, 0);
-    cr->set_dash(std::vector<double>{4, 4}, 0);
-    cr->stroke();
-    cr->restore();
 }
 
 // ── s038: the Lasso's trace ─────────────────────────────────────────────────
@@ -1850,259 +1740,6 @@ void CanvasView::draw_transform(const Cairo::RefPtr<Cairo::Context>& cr) {
 }
 
 // ── drawing ─────────────────────────────────────────────────────────────────
-void CanvasView::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
-    if (w != m_vw || h != m_vh) layout(w, h);
-    // The surround: neutral (R = G = B), darker under a dark UI.
-    const double g = m_dark ? 0.22 : 0.62;
-    cr->set_source_rgb(g, g, g);
-    cr->paint();
-    if (m_iw <= 0 || m_ih <= 0) {
-        // s009: no image yet -- say how to get one.
-        auto layout = create_pango_layout("No image\nFile > New (Ctrl+N)  ·  Open (Ctrl+O)");
-        layout->set_alignment(Pango::Alignment::CENTER);
-        int tw = 0, th = 0;
-        layout->get_pixel_size(tw, th);
-        cr->set_source_rgba(m_dark ? 1 : 0, m_dark ? 1 : 0, m_dark ? 1 : 0, 0.45);
-        cr->move_to((w - tw) / 2.0, (h - th) / 2.0);
-        layout->show_in_cairo_context(cr);
-        return;
-    }
-
-    // The sheet on screen, snapped to device pixels.
-    const double x0 = std::round(to_screen_x(0)), y0 = std::round(to_screen_y(0));
-    const double x1 = std::round(to_screen_x(m_iw)), y1 = std::round(to_screen_y(m_ih));
-    if (x1 - x0 < 1 || y1 - y0 < 1) return;
-    // The part of it in the window -- all that is ever drawn.
-    const double vx0 = std::max(0.0, x0), vy0 = std::max(0.0, y0);
-    const double vx1 = std::min<double>(w, x1), vy1 = std::min<double>(h, y1);
-    if (vx1 <= vx0 || vy1 <= vy0) return;
-
-    // A soft edge: a few widening translucent rings (only when the edge shows).
-    for (int i = 6; i >= 1; --i) {
-        cr->set_source_rgba(0, 0, 0, 0.05);
-        cr->rectangle(x0 - i, y0 - i + 3, (x1 - x0) + 2 * i, (y1 - y0) + 2 * i);
-        cr->fill();
-    }
-    // Transparency: the checkerboard, in screen space, inside the view.
-    cr->save();
-    cr->rectangle(vx0, vy0, vx1 - vx0, vy1 - vy0);
-    cr->clip();
-    {
-        auto pat = Cairo::SurfacePattern::create(m_checker);
-        pat->set_extend(Cairo::Pattern::Extend::REPEAT);
-        Cairo::Matrix m = Cairo::identity_matrix();
-        m.translate(-x0, -y0);   // cells anchored to the sheet, so they scroll with it
-        pat->set_matrix(m);
-        cr->set_source(pat);
-        cr->paint();
-    }
-    cr->restore();
-
-    // The tiles in view, each snapped to whole device pixels (no seams).
-    const int c0 = std::max(0, static_cast<int>(std::floor(((vx0 - x0) / m_zoom) / kTile)));
-    const int c1 = std::min(m_cols - 1, static_cast<int>(std::floor(((vx1 - x0) / m_zoom) / kTile)));
-    const int r0 = std::max(0, static_cast<int>(std::floor(((vy0 - y0) / m_zoom) / kTile)));
-    const int r1 = std::min(m_rows - 1, static_cast<int>(std::floor(((vy1 - y0) / m_zoom) / kTile)));
-    const auto filter = m_zoom < 1 ? Cairo::SurfacePattern::Filter::GOOD : Cairo::SurfacePattern::Filter::NEAREST;
-    // s010 m4: which mip: 1/2^level >= zoom (level 0: the tile itself).
-    int level = 0;
-    while (level < kMips && std::ldexp(1.0, -(level + 1)) >= m_zoom - 1e-9) ++level;
-    // s100: the tiles go into one group, each painted SOURCE and reaching one
-    // pixel into its right / lower neighbour (PAD gives the edge pixel). GTK
-    // records this drawing and replays it at the screen's scale; at a
-    // fractional scale (125 - 175 %) the s030 device-snapped clips no longer
-    // met on replay and the checkerboard showed as a faint grid every 256 px
-    // (Scott, s100, 34 %). Overlapped, there is no gap to show; SOURCE keeps a
-    // translucent picture from doubling at the overlap; the group then goes
-    // over the checkerboard once.
-    cr->save();
-    cr->rectangle(vx0, vy0, vx1 - vx0, vy1 - vy0);
-    cr->clip();
-    cr->push_group();
-    cr->set_operator(Cairo::Context::Operator::SOURCE);
-    for (int row = r0; row <= r1; ++row)
-        for (int col = c0; col <= c1; ++col) {
-            const Held& t = m_grid[static_cast<std::size_t>(row) * static_cast<std::size_t>(m_cols) + static_cast<std::size_t>(col)];
-            if (!t.surface && !t.preview) continue;
-            const double tx0 = std::round(to_screen_x(col * kTile)), ty0 = std::round(to_screen_y(row * kTile));
-            const double tx1 = std::round(to_screen_x(col * kTile + t.w)), ty1 = std::round(to_screen_y(row * kTile + t.h));
-            if (tx1 <= tx0 || ty1 <= ty0) continue;
-            // s010 m4: zoomed out, the mip nearest above the zoom (never
-            // scaled down more than 2x), not the whole tile.
-            Cairo::RefPtr<Cairo::ImageSurface> src = t.surface;
-            int sw = t.w, sh = t.h;
-            if (t.preview) {   // s046: the pyramid's likeness -- newer than the held tile
-                src = t.preview;
-                sw = src->get_width();
-                sh = src->get_height();
-            } else if (level > 0 && !t.mips.empty()) {
-                src = t.mips[static_cast<std::size_t>(std::min<int>(level, static_cast<int>(t.mips.size())) - 1)];
-                sw = src->get_width();
-                sh = src->get_height();
-            }
-            cr->save();
-            // s100: one pixel over into the next tile (not past the sheet).
-            const double ox = tx1 < x1 ? 1 : 0, oy = ty1 < y1 ? 1 : 0;
-            cr->rectangle(tx0, ty0, tx1 - tx0 + ox, ty1 - ty0 + oy);
-            cr->clip();
-            cr->translate(tx0, ty0);
-            cr->scale((tx1 - tx0) / sw, (ty1 - ty0) / sh);
-            auto pat = Cairo::SurfacePattern::create(src);
-            pat->set_filter(filter);
-            pat->set_extend(Cairo::Pattern::Extend::PAD);   // the edge pixel, not transparency, at the seam
-            cr->set_source(pat);
-            cr->paint();
-            cr->restore();
-        }
-    cr->pop_group_to_source();
-    cr->set_operator(Cairo::Context::Operator::OVER);
-    cr->paint();
-    cr->restore();
-    draw_hints(cr);  // s037: Isolate's strokes, under the outline
-    draw_path(cr);   // s035 -- under the ants, so a path loaded as the selection still shows its ants
-    draw_ants(cr, w, h);
-    draw_rubber(cr);
-    draw_text_overlay(cr);   // s046
-    if (m_zoom_box && m_zoom_box_shown) {   // s030: the Zoom tool's box (while dragging)
-        const double x0 = std::round(std::min(m_press_x, m_zbx)) + 0.5, y0 = std::round(std::min(m_press_y, m_zby)) + 0.5;
-        const double x1 = std::round(std::max(m_press_x, m_zbx)) + 0.5, y1 = std::round(std::max(m_press_y, m_zby)) + 0.5;
-        cr->save();
-        cr->set_line_width(1);
-        cr->rectangle(x0, y0, x1 - x0, y1 - y0);
-        cr->set_source_rgb(1, 1, 1);
-        cr->stroke_preserve();
-        cr->set_source_rgb(0, 0, 0);
-        cr->set_dash(std::vector<double>{4, 4}, 0);
-        cr->stroke();
-        cr->restore();
-    }
-    draw_crop(cr, w, h);
-    draw_transform(cr);
-    if (m_line) {   // s011: the Straighten line, and its angle
-        const double ax = to_screen_x(m_line_a.x), ay = to_screen_y(m_line_a.y);
-        const double bx = to_screen_x(m_line_b.x), by = to_screen_y(m_line_b.y);
-        cr->save();
-        cr->move_to(ax, ay);
-        cr->line_to(bx, by);
-        cr->set_line_width(3);
-        cr->set_source_rgb(0, 0, 0);
-        cr->stroke_preserve();
-        cr->set_line_width(1);
-        cr->set_source_rgb(1, 1, 1);
-        cr->stroke();
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%.1f°", -std::atan2(m_line_b.y - m_line_a.y, m_line_b.x - m_line_a.x) * 180 / M_PI);
-        if (m_line_gradient) std::snprintf(buf, sizeof buf, "%.0f px", std::hypot(m_line_b.x - m_line_a.x, m_line_b.y - m_line_a.y));
-        auto layout = create_pango_layout(buf);
-        int tw = 0, th = 0;
-        layout->get_pixel_size(tw, th);
-        cr->set_source_rgba(0, 0, 0, 0.7);
-        cr->rectangle(bx + 12, by - th - 6, tw + 12, th + 4);
-        cr->fill();
-        cr->set_source_rgb(1, 1, 1);
-        cr->move_to(bx + 18, by - th - 4);
-        layout->show_in_cairo_context(cr);
-        cr->restore();
-    }
-    // s076: Liquify's brush ring.
-    if (m_lq.on && m_px >= 0 && !m_space) {
-        const double r = std::max(2.0, m_lq.radius * m_zoom);
-        cr->save();
-        cr->arc(m_px, m_py, r, 0, 2 * M_PI);
-        cr->set_line_width(3);
-        cr->set_source_rgba(0, 0, 0, 0.5);
-        cr->stroke_preserve();
-        cr->set_line_width(1);
-        cr->set_source_rgba(1, 1, 1, 0.9);
-        cr->stroke();
-        cr->arc(m_px, m_py, 1.5, 0, 2 * M_PI);
-        cr->fill();
-        cr->restore();
-    }
-    // s008 m4: the brush's outline at the pointer (its real size on screen).
-    if (painting() && !m_lq.on && m_px >= 0 && !m_space) {
-        const double r = std::max(1.0, m_brush / 2 * m_zoom);
-        if (r >= 3) {
-            // s017: the tip's own shape -- an ellipse at its angle, or a square.
-            const auto shape = [&](double rr) {
-                cr->save();
-                cr->translate(m_px, m_py);
-                cr->rotate(-m_tip_angle * M_PI / 180);   // counter-clockwise on screen
-                cr->scale(1, std::clamp(m_tip_round, 0.05, 1.0));
-                if (m_tip == 1) cr->rectangle(-rr, -rr, 2 * rr, 2 * rr);
-                else cr->arc(0, 0, rr, 0, 2 * M_PI);
-                cr->restore();
-            };
-            cr->save();
-            cr->set_line_width(1);
-            shape(r);
-            cr->set_source_rgba(0, 0, 0, 0.8);
-            cr->stroke();
-            shape(r + 1);
-            cr->set_source_rgba(1, 1, 1, 0.8);
-            cr->stroke();
-            cr->restore();
-        }
-    }
-    // s015: the Clone Stamp's source -- a crosshair where it takes from.
-    if (sourced() && m_clone_set && !m_space && (!m_clone_fixed || m_px >= 0)) {
-        double sx = to_screen_x(m_clone_pt.x), sy = to_screen_y(m_clone_pt.y);
-        if (m_clone_fixed) {   // it walks with the pointer
-            sx = m_px + m_clone_dx * m_zoom;
-            sy = m_py + m_clone_dy * m_zoom;
-        }
-        cr->save();
-        for (int pass = 0; pass < 2; ++pass) {
-            cr->set_line_width(pass ? 1 : 3);
-            cr->set_source_rgba(pass, pass, pass, 0.85);
-            cr->move_to(sx - 9, sy); cr->line_to(sx + 9, sy);
-            cr->move_to(sx, sy - 9); cr->line_to(sx, sy + 9);
-            cr->stroke();
-        }
-        cr->restore();
-    }
-    tell_zoom();
-    // s032: the guides -- cyan lines across the view (the one dragged where it is
-    // going; one coming out of a ruler).
-    if ((m_show_guides && !m_guides.empty()) || m_guide_preview) {
-        cr->save();
-        cr->set_line_width(1);
-        const auto line = [&](const core::Guide& g) {
-            if (g.vertical) { const double sx = std::round(to_screen_x(g.at)) + 0.5; cr->move_to(sx, 0); cr->line_to(sx, h); }
-            else { const double sy = std::round(to_screen_y(g.at)) + 0.5; cr->move_to(0, sy); cr->line_to(w, sy); }
-        };
-        cr->set_source_rgba(0.0, 0.78, 1.0, 0.9);
-        if (m_show_guides)
-            for (std::size_t i = 0; i < m_guides.size(); ++i) {
-                core::Guide g = m_guides[i];
-                if (static_cast<int>(i) == m_guide_drag) g.at = m_guide_at;
-                line(g);
-            }
-        if (m_guide_preview) line(*m_guide_preview);
-        cr->stroke();
-        cr->restore();
-    }
-    // s031: the zero point being dragged -- a cross over the picture.
-    if (m_cross) {
-        cr->save();
-        cr->set_line_width(1);
-        const double cx = std::round(m_cross->x) + 0.5, cy = std::round(m_cross->y) + 0.5;
-        for (int pass = 0; pass < 2; ++pass) {
-            cr->set_source_rgba(pass, pass, pass, 0.85);
-            if (pass) cr->set_dash(std::vector<double>{4, 4}, 0);
-            cr->move_to(0, cy); cr->line_to(w, cy);
-            cr->move_to(cx, 0); cr->line_to(cx, h);
-            cr->stroke();
-        }
-        cr->restore();
-    }
-    // s031: the rulers follow the view -- told at idle, not inside the draw.
-    if (m_on_view && (m_zoom != m_told_vz || m_cx != m_told_cx || m_cy != m_told_cy || w != m_told_vw || h != m_told_vh)) {
-        m_told_vz = m_zoom; m_told_cx = m_cx; m_told_cy = m_cy; m_told_vw = w; m_told_vh = h;
-        Glib::signal_idle().connect_once([this] { if (m_on_view) m_on_view(); });
-    }
-}
-
 pixel::Rect CanvasView::visible() const {
     if (m_zoom <= 0 || m_vw <= 0 || m_vh <= 0) return {0, 0, m_iw, m_ih};
     const int x0 = static_cast<int>(std::floor(to_image_x(0))), y0 = static_cast<int>(std::floor(to_image_y(0)));

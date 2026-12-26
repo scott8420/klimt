@@ -309,7 +309,7 @@ add_executable(klimt
     # s005 -- the window's regions, one class each (docs/ui.md).
     src/ToolRail.cpp
     src/ContextStrip.cpp
-    src/CanvasView.cpp src/CanvasView_pen.cpp
+    src/CanvasView.cpp src/CanvasView_draw.cpp src/CanvasView_pen.cpp
     src/PropertiesPanel.cpp
     src/AdjustEditor.cpp      # s013: the adjustment controls
     src/FilterLayerEditor.cpp   # s030: a filter layer's settings in Properties

@@ -21,12 +21,14 @@
 
 #include <gtkmm/drawingarea.h>
 #include <cairomm/surface.h>
+#include <gdkmm/texture.h>
 #include <sigc++/signal.h>
 
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -91,7 +93,7 @@ public:
     // The marching ants: the selection's outline (image coords), animated
     // while there is one. nullptr / empty: no ants. s049: traced at a zoom
     // level and bucketed (core::select::Ants); a frame draws only the
-    // buckets on screen. When the zoom wants another level than the ants
+    // blocks on screen (CanvasView_draw.cpp). When the zoom wants another level than the ants
     // have, signal_ants_level fires (once, from idle) and the Shell traces
     // again -- the old ants stay up until the new ones land.
     void set_outline(std::shared_ptr<const core::select::Ants> ants);
@@ -340,15 +342,46 @@ private:
     void pen_modifiers();                                      // the cursor and the strip follow Ctrl / Alt              // Alt was pressed during this drag: the handles' lengths part for good
     sigc::signal<void(const core::path::Path&, const std::string&)> m_path_edit;
 
-    void draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    // ── drawing: CanvasView_draw.cpp ──
+    void snapshot_vfunc(const Glib::RefPtr<Gtk::Snapshot>& snapshot) override;
+    void draw_all(GtkSnapshot* s, int w, int h);
+    bool draw_sheet(GtkSnapshot* s, int w, int h);       // false: the picture is out of view
+    void draw_ants(GtkSnapshot* s, int w, int h);
+    void draw_rubber(GtkSnapshot* s, int w, int h);
+    void draw_tools(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    void draw_pointer(GtkSnapshot* s);
+    bool path_shown() const { return m_show_path && !m_path.empty(); }
+    bool hints_shown() const { return (m_show_hints && !m_hints.empty()) || (m_hint_drag && !m_hint_cur.pts.empty()) || (m_hint_mode && m_px >= 0); }
+    // The pixels in view as one texture: a box at a mip level.
+    struct Picture {
+        Glib::RefPtr<Gdk::Texture> texture;
+        int level = 0, x = 0, y = 0, w = 0, h = 0;
+        std::uint64_t at = 0;                            // m_pixels_at when made
+    };
+    void gather(Picture& p);
+    Picture m_picture;
+    std::uint64_t m_pixels_at = 0;                       // counts changes to the tiles
+    std::vector<std::uint32_t> m_gather;                 // reused
+    // A dashed line cut into the screen blocks it crosses.
+    static constexpr double kAntPeriod = 10;
+    struct Piece { double along = 0; std::vector<core::select::Pt> pts; };
+    struct March {
+        bool valid = false, any = false;
+        std::array<double, 7> view{};                    // the view it was laid for
+        std::map<std::pair<int, int>, std::vector<Piece>> blocks;
+    };
+    static void lay(March& m, const std::vector<core::select::Pt>& line, int w, int h);
+    static void draw_march(GtkSnapshot* s, const March& m, double phase, int w, int h);
+    March m_march;                                       // the selection's, kept between ant steps
+    std::vector<std::optional<std::vector<std::vector<core::select::Pt>>>> m_chains;   // m_ants' buckets, joined
+    const std::vector<std::vector<core::select::Pt>>& chains(std::size_t bucket);
+
     void layout(int w, int h);                          // fit: the zoom for this size
     void zoom_at(double z, double sx, double sy);        // keep the image point under (sx, sy)
     void pan_by(double dx, double dy);                   // screen pixels
     void clamp_centre();
     void tell_zoom();
     void update_cursor();
-    void draw_ants(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
-    void draw_rubber(const Cairo::RefPtr<Cairo::Context>& cr);
     void draw_text_overlay(const Cairo::RefPtr<Cairo::Context>& cr);   // s046
     sigc::signal<void(TextAt, double, double, bool)> m_text_signal;    // s046
     TextOverlay m_text_ov;
@@ -375,7 +408,7 @@ private:
         Cairo::RefPtr<Cairo::ImageSurface> preview;             // s046: the pyramid's likeness, until the tile lands
     };
     std::vector<Held> m_grid;                            // cols * rows
-    Cairo::RefPtr<Cairo::ImageSurface> m_checker;        // the transparency pattern, one cell pair
+    Glib::RefPtr<Gdk::Texture> m_checker;                // the transparency pattern, one cell pair
 
     // The view: m_zoom screen px per image px; (m_cx, m_cy) the image point
     // at the window's centre. m_fit: follow the window.
