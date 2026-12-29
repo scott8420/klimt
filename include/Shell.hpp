@@ -203,6 +203,7 @@ private:
     void copy_to_tab(std::uint64_t key, const std::vector<core::Document::Id>& ids);   // category: tabs: s022 -- layers into another tab (one step there)
     void sync_duplicate_to();
     void note_recent(const std::string& path);   // s054: opened / saved -> the front of Open Recent
+    static std::string menu_short(const std::string& text, std::size_t most);   // category: files: s102 a name for a menu row, its middle cut to "most" characters
     void sync_recents();                         // s054: rebuild the Open Recent submenu                    // category: tabs: s022 -- Layer > Duplicate To lists the other tabs
 
     // ── selection (s008) ───────────────────────────────────────────────────

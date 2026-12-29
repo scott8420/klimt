@@ -149,7 +149,7 @@ void Shell::sync_duplicate_to() {
     for (std::size_t i = 0; i < m_tabs.count(); ++i) {
         if (i == m_tabs.live()) continue;
         const auto& info = m_tabs.info(i);
-        auto item = Gio::MenuItem::create(info.name, "");
+        auto item = Gio::MenuItem::create(menu_short(info.name, 32), "");   // s102
         item->set_action_and_target("win.layer-to-tab", Glib::Variant<Glib::ustring>::create(std::to_string(info.key)));
         m_dup_to_menu->append_item(item);
     }
