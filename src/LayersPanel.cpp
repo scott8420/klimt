@@ -1,4 +1,5 @@
 #include "LayersPanel.hpp"
+#include "MenuGroups.hpp"   // s104
 
 #include <gtkmm/eventcontrollerlegacy.h>
 #include <gtkmm/settings.h>
@@ -187,12 +188,14 @@ LayersPanel::LayersPanel(core::Document& doc, core::DocJournal& journal)
     // s013: a new adjustment layer -- the half moon, a menu of kinds.
     {
         auto model = Gio::Menu::create();
-        for (const auto k : core::adjust::kinds())
-            model->append(std::string(core::adjust::label(k)), "win.adjust-new-" + std::string(core::adjust::key(k)));
+        menus::adjustments(model, 0, [](const menus::MenuRef& m, core::AdjustKind k) {   // s104
+            m->append(std::string(core::adjust::label(k)), "win.adjust-new-" + std::string(core::adjust::key(k)));
+        });
         auto adj = Gtk::make_managed<Gtk::MenuButton>();
         adj->set_name("layers.adjust");
         adj->set_icon_name("klimt-adjustment-symbolic");
         adj->set_menu_model(model);
+        menus::no_slide(*adj);
         adj->set_tooltip_text("New adjustment layer -- Levels, Curves, Exposure, Hue/Saturation, Invert, Posterize, Threshold...");
         adj->add_css_class("flat");
         bar->append(*adj);
@@ -200,17 +203,14 @@ LayersPanel::LayersPanel(core::Document& doc, core::DocJournal& journal)
     // s030: a new FILTER LAYER -- non-destructive filters, by submenu.
     {
         auto model = Gio::Menu::create();
-        for (const char* g : {"Blur", "Distort", "Sharpen", "Noise", "Pixelate", "Render", "Stylize", "Other"}) {
-            auto sec = Gio::Menu::create();
-            for (const auto k : core::filter::kinds())
-                if (core::filter::group(k) == g && core::filter::livable(k))   // s043 m4: not Displace
-                    sec->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
-            model->append_section(g, sec);
-        }
+        menus::filters(model, 0, core::filter::livable, [](const menus::MenuRef& m, core::FilterKind k) {   // s104; s043 m4: not Displace
+            m->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
+        });
         auto fx = Gtk::make_managed<Gtk::MenuButton>();
         fx->set_name("layers.filter");
         fx->set_icon_name("klimt-filter-layer-symbolic");
         fx->set_menu_model(model);
+        menus::no_slide(*fx);
         fx->set_tooltip_text("New filter layer -- a filter over everything below, kept live: Blur, Sharpen (Smart Sharpen), Noise (Reduce Noise, Dust & Scratches), High Pass");
         fx->add_css_class("flat");
         bar->append(*fx);
