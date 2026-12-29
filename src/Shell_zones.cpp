@@ -1,4 +1,5 @@
 #include "core/Raw.hpp"   // s085
+#include "MenuGroups.hpp"   // s104
 #include "core/Patterns.hpp"   // s033: the pattern library
 #include "core/Recents.hpp"   // s054
 #include <gtkmm/grid.h>   // s031: the canvas and its rulers
@@ -94,18 +95,7 @@ void Shell::build_shell() {  // zone: header + rail | strip/canvas | dock + stat
 
     m_menu_button.set_icon_name("open-menu-symbolic");
     m_menu_button.set_menu_model(build_menu());
-    // s103 (Scott): submenus appear at once -- GTK slides each one in over
-    // 200 ms, felt at every step down. The popover is built once and kept, so
-    // this holds. No stack found (GTK changed inside): the slide stays.
-    if (auto* pop = m_menu_button.get_popover()) {
-        const std::function<Gtk::Stack*(Gtk::Widget*)> stack_in = [&](Gtk::Widget* w) -> Gtk::Stack* {
-            if (auto* s = dynamic_cast<Gtk::Stack*>(w)) return s;
-            for (auto* c = w->get_first_child(); c; c = c->get_next_sibling())
-                if (auto* s = stack_in(c)) return s;
-            return nullptr;
-        };
-        if (auto* s = stack_in(pop)) s->set_transition_type(Gtk::StackTransitionType::NONE);
-    }
+    menus::no_slide(m_menu_button);   // s103
     m_menu_button.set_tooltip_text("Main menu");
     header->pack_end(m_menu_button);
     // s054 (Scott): no Export button here -- File > Export (Ctrl+Shift+E) is enough.
@@ -356,16 +346,8 @@ Gtk::Widget& Shell::build_dock() {  // zone
 // Mask"): move an item and grep for its path.
 Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     auto menu = Gio::Menu::create();
-    auto section = [](const Glib::RefPtr<Gio::Menu>& into) {
-        auto s = Gio::Menu::create();
-        into->append_section(s);
-        return s;
-    };
-    auto submenu = [](const Glib::RefPtr<Gio::Menu>& into, const char* label) {
-        auto s = Gio::Menu::create();
-        into->append_submenu(label, s);
-        return s;
-    };
+    using menus::section;
+    using menus::submenu;
 
     auto start = section(menu);
     auto work = section(menu);
@@ -455,8 +437,9 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     autos->append("Auto Color", "win.auto-color");
     autos->append("Auto White Balance", "win.auto-white");
     auto adj = submenu(i_tone, "Adjustments");   // s013: on the pixels, for good
-    for (const auto k : core::adjust::kinds())
-        adj->append(std::string(core::adjust::label(k)) + (core::adjust::settingless(k) ? "" : "…"), "win.adjust-apply-" + std::string(core::adjust::key(k)));
+    menus::adjustments(adj, 0, [](const menus::MenuRef& m, core::AdjustKind k) {
+        m->append(std::string(core::adjust::label(k)) + (core::adjust::settingless(k) ? "" : "…"), "win.adjust-apply-" + std::string(core::adjust::key(k)));
+    });
     auto i_colour = section(image);   // s068
     auto mode = submenu(i_colour, "Mode");
     mode->append("RGB Colour", "win.mode-rgb");
@@ -503,11 +486,13 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     l_new->append("New Layer", "win.layer-new");
     l_new->append("New Group", "win.layer-new-group");
     auto nal = submenu(l_new, "New Adjustment Layer");   // s013
-    for (const auto k : core::adjust::kinds())
-        nal->append(std::string(core::adjust::label(k)) + "…", "win.adjust-new-" + std::string(core::adjust::key(k)));
+    menus::adjustments(nal, 1, [](const menus::MenuRef& m, core::AdjustKind k) {
+        m->append(std::string(core::adjust::label(k)) + "…", "win.adjust-new-" + std::string(core::adjust::key(k)));
+    });
     auto nfl = submenu(l_new, "New Filter Layer");   // s030
-    for (const auto k : core::filter::kinds())
-        nfl->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
+    menus::filters(nfl, 1, [](core::FilterKind) { return true; }, [](const menus::MenuRef& m, core::FilterKind k) {
+        m->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
+    });
     auto l_do = section(layer);
     l_do->append("Duplicate", "win.layer-duplicate");
     m_dup_to_menu = submenu(l_do, "Duplicate To");   // s022: the other tabs, kept by sync_duplicate_to()
@@ -534,15 +519,17 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     lm_do->append("Delete", "win.mask-delete");
     auto ls = submenu(l_look, "Layer Style");   // s019
     auto ls_fx = section(ls);
-    ls_fx->append("Drop Shadow", "win.style-drop-shadow");
-    ls_fx->append("Outer Glow", "win.style-outer-glow");
-    ls_fx->append("Inner Shadow", "win.style-inner-shadow");
-    ls_fx->append("Inner Glow", "win.style-inner-glow");   // s023
-    ls_fx->append("Satin", "win.style-satin");   // s026
-    ls_fx->append("Gradient Overlay", "win.style-gradient-overlay");   // s025
-    ls_fx->append("Pattern Overlay", "win.style-pattern-overlay");   // s028 m4
+    auto fx_glow = submenu(ls_fx, "Shadow and Glow");
+    fx_glow->append("Drop Shadow", "win.style-drop-shadow");
+    fx_glow->append("Inner Shadow", "win.style-inner-shadow");
+    fx_glow->append("Outer Glow", "win.style-outer-glow");
+    fx_glow->append("Inner Glow", "win.style-inner-glow");   // s023
+    auto fx_over = submenu(ls_fx, "Overlay");
+    fx_over->append("Color Overlay", "win.style-colour-overlay");
+    fx_over->append("Gradient Overlay", "win.style-gradient-overlay");   // s025
+    fx_over->append("Pattern Overlay", "win.style-pattern-overlay");   // s028 m4
+    fx_over->append("Satin", "win.style-satin");   // s026
     ls_fx->append("Bevel & Emboss", "win.style-bevel-emboss");   // s021
-    ls_fx->append("Color Overlay", "win.style-colour-overlay");
     ls_fx->append("Stroke", "win.style-stroke");
     auto ls_do = section(ls);
     ls_do->append("Copy Layer Style", "win.style-copy");
@@ -570,13 +557,9 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     again->append("Last Filter", "win.filter-last");
     again->append("Last Filter's Settings…", "win.filter-last-dialog");
     section(filt)->append("Liquify…", "win.liquify");   // s076
-    auto groups = section(filt);
-    for (const char* g : {"Blur", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Other"}) {
-        auto gm = submenu(groups, g);
-        for (const auto k : core::filter::kinds())
-            if (core::filter::group(k) == g)
-                gm->append(std::string(core::filter::label(k)) + "…", "win.filter-" + std::string(core::filter::key(k)));
-    }
+    menus::filters(filt, 0, [](core::FilterKind) { return true; }, [](const menus::MenuRef& m, core::FilterKind k) {
+        m->append(std::string(core::filter::label(k)) + "…", "win.filter-" + std::string(core::filter::key(k)));
+    });
 
     // ── View: zoom, the workspace, the press check ──
     auto view = submenu(look, "View");
