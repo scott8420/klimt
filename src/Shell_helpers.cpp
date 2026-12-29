@@ -221,7 +221,7 @@ void Shell::update_undo_ui() {
 void Shell::update_summary() {   // s012: says when the mask is what's painted
     if (!has_image()) {   // s009: launched with nothing open yet
         if (m_title) adw_window_title_set_subtitle(m_title, "");
-        m_status.set_summary("No image  ·  New (Ctrl+N), Open (Ctrl+O), or Open Demo in the main menu");
+        m_status.set_summary("No image  ·  New (Ctrl+N), Open (Ctrl+O), or Help > Open Demo in the main menu");
         return;
     }
     std::size_t layers = 0, groups = 0;

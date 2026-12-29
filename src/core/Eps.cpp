@@ -260,7 +260,7 @@ ora::Plan plan(const Image& im, const std::map<Document::Id, Layer>& layers, con
         pl.kept.push_back("the clipping path “" + layers.at(id).name + "”" +
                           (f > 0 ? " (flatness " + num(f) + ")" : "") + " -- the picture is cut out where it's placed");
     } else {
-        pl.left_out.push_back("no clipping path -- the whole rectangle shows (Select > Clipping Path…)");
+        pl.left_out.push_back("no clipping path -- the whole rectangle shows (Select > Paths > Clipping Path…)");
     }
     int n = 0, paths = 0;
     for (const auto& [id, l] : layers) {

@@ -337,127 +337,191 @@ Gtk::Widget& Shell::build_dock() {  // zone
     return m_dock;
 }
 
+// s101 (Scott): the main menu, short -- every verb in a submenu, the submenus
+// in the order a picture is worked: File (in and out), Edit, Image (size,
+// tone, colour), Select, Layer, Filter, View. Inside each, sections follow the
+// work too. The names are the ones the hints and docs use ("Layer > Layer
+// Mask"): move an item and grep for its path.
 Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     auto menu = Gio::Menu::create();
+    auto section = [](const Glib::RefPtr<Gio::Menu>& into) {
+        auto s = Gio::Menu::create();
+        into->append_section(s);
+        return s;
+    };
+    auto submenu = [](const Glib::RefPtr<Gio::Menu>& into, const char* label) {
+        auto s = Gio::Menu::create();
+        into->append_submenu(label, s);
+        return s;
+    };
 
-    // s007: the file verbs first.
-    auto file = Gio::Menu::create();
-    file->append("New…", "win.new");
-    file->append("Open…", "win.open");
+    auto start = section(menu);
+    auto work = section(menu);
+    auto look = section(menu);
+    auto app = section(menu);
+
+    // ── File: start, bring in, save, deliver ──
+    auto file = submenu(start, "File");
+    auto f_open = section(file);
+    f_open->append("New…", "win.new");
+    f_open->append("Open…", "win.open");
     // s054 (Scott): Open Recent -- the last files opened or saved, newest first.
-    m_recent_menu = Gio::Menu::create();
+    m_recent_menu = submenu(f_open, "Open Recent");
     m_recents_file = Glib::build_filename(Glib::get_user_config_dir(), "klimt", "recent.json");
     m_recents = core::load_recents(m_recents_file);
     sync_recents();
-    file->append_submenu("Open Recent", m_recent_menu);
-    file->append("Place Embedded…", "win.place-embedded");   // s082: a smart layer
-    {   // s084: File > Automate
-        auto au = Gio::Menu::create();
-        au->append("Batch…", "win.batch");
-        au->append("Actions", "win.actions-show");
-        file->append_submenu("Automate", au);
-    }
-    file->append("Place Linked…", "win.place-linked");
-    file->append("Save", "win.save");
-    file->append("Save As…", "win.save-as");
-    file->append("Export…", "win.export");
-    file->append("Close Tab", "win.tab-close");   // s020
-    menu->append_section(file);
+    auto f_place = section(file);
+    f_place->append("Place Embedded…", "win.place-embedded");   // s082: a smart layer
+    f_place->append("Place Linked…", "win.place-linked");
+    auto f_save = section(file);
+    f_save->append("Save", "win.save");
+    f_save->append("Save As…", "win.save-as");
+    f_save->append("Export…", "win.export");
+    auto f_auto = section(file);
+    auto au = submenu(f_auto, "Automate");   // s084
+    au->append("Actions", "win.actions-show");
+    au->append("Batch…", "win.batch");
+    section(file)->append("Close Tab", "win.tab-close");   // s020
 
-    m_edit_menu = Gio::Menu::create();
+    // ── Edit: step back, the clipboard, fill, transform, set up ──
+    auto edit = submenu(start, "Edit");
+    m_edit_menu = section(edit);   // relabelled live by update_undo_ui()
     m_edit_menu->append("Undo", "win.undo");
     m_edit_menu->append("Redo", "win.redo");
     m_edit_menu->append("Fade…", "win.fade");   // s020: relabelled with the step it fades
-    menu->append_section(m_edit_menu);
-    {   // s096: the clipboard
-        auto cb = Gio::Menu::create();
-        cb->append("Cut", "win.cut");
-        cb->append("Copy", "win.copy");
-        cb->append("Copy Merged", "win.copy-merged");
-        cb->append("Paste", "win.paste");
-        cb->append("Paste in Place", "win.paste-in-place");
-        menu->append_section(cb);
-    }
-    auto edit = Gio::Menu::create();
-    edit->append("Fill with Foreground", "win.fill-fg");
-    edit->append("Fill with Background", "win.fill-bg");
-    edit->append("Content-Aware Fill", "win.fill-content-aware");   // s088: LaMa, a new layer
-    edit->append("Delete Selected Pixels", "win.delete-selection");
+    auto cb = section(edit);   // s096: the clipboard
+    cb->append("Cut", "win.cut");
+    cb->append("Copy", "win.copy");
+    cb->append("Copy Merged", "win.copy-merged");
+    cb->append("Paste", "win.paste");
+    cb->append("Paste in Place", "win.paste-in-place");
+    auto e_fill = section(edit);
+    auto fill = submenu(e_fill, "Fill");
+    fill->append("Foreground", "win.fill-fg");
+    fill->append("Background", "win.fill-bg");
+    fill->append("Content-Aware", "win.fill-content-aware");   // s088: LaMa, a new layer
+    e_fill->append("Delete Selected Pixels", "win.delete-selection");
+    e_fill->append("Define Pattern", "win.define-pattern");   // s033
     // s011: transforms -- the selection's pixels, or the whole layer.
-    edit->append("Free Transform", "win.free-transform");
-    edit->append("Define Pattern", "win.define-pattern");   // s033
-    edit->append("Colour Settings…", "win.colour-settings");   // s070
-    edit->append("AI Models…", "win.ai-models");               // s089: what the local AI verbs need
-    auto tr = Gio::Menu::create();
-    {   // s099: the box, already in that kind (Ctrl+T, then the strip's button)
-        auto kinds = Gio::Menu::create();
-        kinds->append("Skew", "win.transform-skew");
-        kinds->append("Distort", "win.transform-distort");
-        kinds->append("Perspective", "win.transform-perspective");
-        kinds->append("Warp", "win.transform-warp");
-        kinds->append("Envelope", "win.transform-envelope");
-        tr->append_section(kinds);
-    }
-    auto flips = Gio::Menu::create();
-    tr->append_section(flips);
+    auto e_tr = section(edit);
+    e_tr->append("Free Transform", "win.free-transform");
+    auto tr = submenu(e_tr, "Transform");
+    auto kinds = section(tr);   // s099: the box, already in that kind (Ctrl+T, then the strip's button)
+    kinds->append("Skew", "win.transform-skew");
+    kinds->append("Distort", "win.transform-distort");
+    kinds->append("Perspective", "win.transform-perspective");
+    kinds->append("Warp", "win.transform-warp");
+    kinds->append("Envelope", "win.transform-envelope");
+    auto flips = section(tr);
     flips->append("Flip Horizontal", "win.flip-h");
     flips->append("Flip Vertical", "win.flip-v");
     flips->append("Rotate 90° Clockwise", "win.rotate-cw");
     flips->append("Rotate 90° Counter Clockwise", "win.rotate-ccw");
     flips->append("Rotate 180°", "win.rotate-180");
-    edit->append_submenu("Transform", tr);
-    menu->append_section(edit);
+    auto e_set = section(edit);
+    e_set->append("Colour Settings…", "win.colour-settings");   // s070
+    e_set->append("AI Models…", "win.ai-models");               // s089: what the local AI verbs need
 
-    auto layer = Gio::Menu::create();
-    layer->append("New Layer", "win.layer-new");
-    layer->append("New Group", "win.layer-new-group");
-    layer->append("Duplicate", "win.layer-duplicate");
-    m_dup_to_menu = Gio::Menu::create();   // s022: the other tabs, kept by sync_duplicate_to()
-    layer->append_submenu("Duplicate To", m_dup_to_menu);
-    layer->append("Group Layers", "win.layer-group");
-    layer->append("Ungroup", "win.layer-ungroup");
-    layer->append("Clip / Release", "win.layer-clip");
-    layer->append("Rename", "win.layer-rename");
-    layer->append("Sort by Name", "win.layer-sort");
-    layer->append("Delete", "win.layer-delete");
-    {   // s096: merge and flatten
-        auto mg = Gio::Menu::create();
-        mg->append("Merge Down", "win.layer-merge-down");
-        mg->append("Merge Visible", "win.layer-merge-visible");
-        mg->append("Stamp Visible", "win.layer-stamp-visible");
-        mg->append("Flatten Image", "win.layer-flatten");
-        layer->append_section(mg);
-    }
-    // s012: Layer > Layer Mask.
-    auto lm = Gio::Menu::create();
-    auto lm_add = Gio::Menu::create();
+    // ── Image (s009 m2): the frame, the tone, the colour space ──
+    auto image = submenu(work, "Image");
+    auto i_size = section(image);
+    i_size->append("Image Size…", "win.image-size");
+    i_size->append("Canvas Size…", "win.canvas-size");
+    i_size->append("Crop to Selection", "win.crop-selection");
+    i_size->append("Reveal All", "win.reveal-all");
+    auto turn = submenu(i_size, "Image Rotation");   // s011 m3: the whole canvas turned
+    turn->append("180°", "win.canvas-180");
+    turn->append("90° Clockwise", "win.canvas-cw");
+    turn->append("90° Counter Clockwise", "win.canvas-ccw");
+    turn->append("Arbitrary…", "win.canvas-rotate");
+    turn->append("Flip Canvas Horizontal", "win.canvas-flip-h");
+    turn->append("Flip Canvas Vertical", "win.canvas-flip-v");
+    auto i_tone = section(image);
+    auto autos = submenu(i_tone, "Auto Correct");   // s078
+    autos->append("Auto Tone", "win.auto-tone");
+    autos->append("Auto Contrast", "win.auto-contrast");
+    autos->append("Auto Color", "win.auto-color");
+    autos->append("Auto White Balance", "win.auto-white");
+    auto adj = submenu(i_tone, "Adjustments");   // s013: on the pixels, for good
+    for (const auto k : core::adjust::kinds())
+        adj->append(std::string(core::adjust::label(k)) + (core::adjust::settingless(k) ? "" : "…"), "win.adjust-apply-" + std::string(core::adjust::key(k)));
+    auto i_colour = section(image);   // s068
+    auto mode = submenu(i_colour, "Mode");
+    mode->append("RGB Colour", "win.mode-rgb");
+    mode->append("Grayscale", "win.mode-gray");
+    mode->append("CMYK Colour", "win.mode-cmyk");
+    mode->append("Lab Colour", "win.mode-lab");
+    i_colour->append("Assign Profile…", "win.profile-assign");
+    i_colour->append("Convert to Profile…", "win.profile-convert");
+
+    // ── Select (s008): make it, refine it, keep it ──
+    auto sel = submenu(work, "Select");
+    auto s_all = section(sel);
+    s_all->append("All", "win.select-all");
+    s_all->append("Deselect", "win.deselect");
+    s_all->append("Inverse", "win.select-invert");
+    auto s_make = section(sel);
+    s_make->append("Subject", "win.select-subject");              // s086: a local model
+    s_make->append("Color Range…", "win.select-range");          // s024
+    s_make->append("Load Layer as Selection", "win.layer-selection");   // s099: = Ctrl-click its icon
+    auto s_refine = section(sel);
+    s_refine->append("Refine to Edges", "win.refine-edges");      // s038: the rough selection (or path) to the figure's edge
+    s_refine->append("Feather…", "win.select-feather");
+    auto mod = submenu(s_refine, "Modify");   // s011 m4
+    mod->append("Border…", "win.select-border");
+    mod->append("Smooth…", "win.select-smooth");
+    mod->append("Expand…", "win.select-expand");
+    mod->append("Contract…", "win.select-contract");
+    s_refine->append("Edit in Quick Mask Mode", "win.quick-mask");   // s016
+    auto s_keep = section(sel);
+    s_keep->append("Save Selection", "win.select-save");          // s016: to the Channels tab
+    auto paths = submenu(s_keep, "Paths");   // s035
+    auto p_make = section(paths);
+    p_make->append("Make Path from Selection", "win.path-make-work");
+    p_make->append("Make Path from Layer Mask", "win.path-from-mask");   // s081: the picked layer's outline
+    p_make->append("Make Path from Transparency", "win.path-from-transparency");
+    p_make->append("Make Path…", "win.path-make");   // s081: any source, the tolerance
+    auto p_use = section(paths);
+    p_use->append("Load Path as Selection", "win.path-selection");
+    p_use->append("Clipping Path…", "win.clipping-path");   // s080
+
+    // ── Layer: add, arrange, mask and style, bring together ──
+    auto layer = submenu(work, "Layer");
+    auto l_new = section(layer);
+    l_new->append("New Layer", "win.layer-new");
+    l_new->append("New Group", "win.layer-new-group");
+    auto nal = submenu(l_new, "New Adjustment Layer");   // s013
+    for (const auto k : core::adjust::kinds())
+        nal->append(std::string(core::adjust::label(k)) + "…", "win.adjust-new-" + std::string(core::adjust::key(k)));
+    auto nfl = submenu(l_new, "New Filter Layer");   // s030
+    for (const auto k : core::filter::kinds())
+        nfl->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
+    auto l_do = section(layer);
+    l_do->append("Duplicate", "win.layer-duplicate");
+    m_dup_to_menu = submenu(l_do, "Duplicate To");   // s022: the other tabs, kept by sync_duplicate_to()
+    l_do->append("Rename", "win.layer-rename");
+    l_do->append("Delete", "win.layer-delete");
+    auto arr = submenu(l_do, "Arrange");
+    arr->append("Group Layers", "win.layer-group");
+    arr->append("Ungroup", "win.layer-ungroup");
+    arr->append("Clip / Release", "win.layer-clip");
+    arr->append("Sort by Name", "win.layer-sort");
+    auto l_look = section(layer);
+    l_look->append("Remove Background", "win.remove-background");   // s087: a layer mask from a local model
+    auto lm = submenu(l_look, "Layer Mask");   // s012
+    auto lm_add = section(lm);
     lm_add->append("Reveal All", "win.mask-reveal-all");
     lm_add->append("Hide All", "win.mask-hide-all");
     lm_add->append("Reveal Selection", "win.mask-reveal-sel");
     lm_add->append("Hide Selection", "win.mask-hide-sel");
-    lm->append_section(lm_add);
-    auto lm_do = Gio::Menu::create();
+    auto lm_do = section(lm);
     lm_do->append("Paint the Mask / the Pixels", "win.mask-edit");
     lm_do->append("Disable / Enable", "win.mask-toggle");
     lm_do->append("Invert", "win.mask-invert");
     lm_do->append("Apply", "win.mask-apply");
     lm_do->append("Delete", "win.mask-delete");
-    lm->append_section(lm_do);
-    layer->append_submenu("Layer Mask", lm);
-    layer->append("Remove Background", "win.remove-background");   // s087: a layer mask from a local model
-    // s013: Layer > New Adjustment Layer.
-    auto nal = Gio::Menu::create();
-    for (const auto k : core::adjust::kinds())
-        nal->append(std::string(core::adjust::label(k)) + "…", "win.adjust-new-" + std::string(core::adjust::key(k)));
-    layer->append_submenu("New Adjustment Layer", nal);
-    // s030: Layer > New Filter Layer.
-    auto nfl = Gio::Menu::create();
-    for (const auto k : core::filter::kinds())
-        nfl->append(std::string(core::filter::label(k)), "win.filter-layer-" + std::string(core::filter::key(k)));
-    layer->append_submenu("New Filter Layer", nfl);
-    // s019: Layer > Layer Style.
-    auto ls = Gio::Menu::create();
-    auto ls_fx = Gio::Menu::create();
+    auto ls = submenu(l_look, "Layer Style");   // s019
+    auto ls_fx = section(ls);
     ls_fx->append("Drop Shadow", "win.style-drop-shadow");
     ls_fx->append("Outer Glow", "win.style-outer-glow");
     ls_fx->append("Inner Shadow", "win.style-inner-shadow");
@@ -468,154 +532,72 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     ls_fx->append("Bevel & Emboss", "win.style-bevel-emboss");   // s021
     ls_fx->append("Color Overlay", "win.style-colour-overlay");
     ls_fx->append("Stroke", "win.style-stroke");
-    ls->append_section(ls_fx);
-    auto ls_do = Gio::Menu::create();
+    auto ls_do = section(ls);
     ls_do->append("Copy Layer Style", "win.style-copy");
     ls_do->append("Paste Layer Style", "win.style-paste");
     ls_do->append("Clear Layer Style", "win.style-clear");
     ls_do->append("Rasterize Layer Style", "win.style-rasterize");
-    ls->append_section(ls_do);
-    layer->append_submenu("Layer Style", ls);
-    {   // s046: type
-        auto ty = Gio::Menu::create();
-        ty->append("Rasterize Type", "win.text-rasterize");
-        layer->append_section(ty);
-        auto pm = Gio::Menu::create();   // s081: the picked layer's outline as a path
-        pm->append("Make Path from Layer Mask", "win.path-from-mask");
-        auto sl = Gio::Menu::create();   // s082: smart layers
-        sl->append("Convert to Smart Layer", "win.smart-convert");
-        sl->append("Edit Contents", "win.smart-edit");   // s083
-        sl->append("Replace Contents…", "win.smart-replace");
-        sl->append("Update Modified Content", "win.smart-update");
-        sl->append("Embed Linked", "win.smart-embed");
-        sl->append("Rasterize", "win.smart-rasterize");
-        layer->append_submenu("Smart Layer", sl);
-        pm->append("Make Path from Transparency", "win.path-from-transparency");
-        layer->append_section(pm);
-    }
-    // s008: the Select menu, and Fill / Delete beside Undo.
-    auto sel = Gio::Menu::create();
-    sel->append("All", "win.select-all");
-    sel->append("Deselect", "win.deselect");
-    sel->append("Inverse", "win.select-invert");
-    sel->append("Feather…", "win.select-feather");
-    sel->append("Edit in Quick Mask Mode", "win.quick-mask");   // s016
-    sel->append("Color Range…", "win.select-range");          // s024
-    sel->append("Subject", "win.select-subject");              // s086: a local model
-    sel->append("Refine to Edges", "win.refine-edges");        // s038: the rough selection (or path) to the figure's edge
-    sel->append("Save Selection", "win.select-save");          // s016: to the Channels tab
-    {   // s035: paths
-        auto ps = Gio::Menu::create();
-        ps->append("Load Layer as Selection", "win.layer-selection");   // s099: = Ctrl-click its icon
-        ps->append("Load Path as Selection", "win.path-selection");
-        ps->append("Make Path from Selection", "win.path-make-work");
-        ps->append("Make Path\u2026", "win.path-make");   // s081: any source, the tolerance
-        ps->append("Clipping Path\u2026", "win.clipping-path");   // s080
-        sel->append_section(ps);
-    }
-    auto mod = Gio::Menu::create();   // s011 m4
-    mod->append("Border…", "win.select-border");
-    mod->append("Smooth…", "win.select-smooth");
-    mod->append("Expand…", "win.select-expand");
-    mod->append("Contract…", "win.select-contract");
-    sel->append_submenu("Modify", mod);
-    // s009 m2: the Image menu.
-    auto image = Gio::Menu::create();
-    image->append("Image Size…", "win.image-size");
-    image->append("Canvas Size…", "win.canvas-size");
-    image->append("Crop to Selection", "win.crop-selection");
-    image->append("Reveal All", "win.reveal-all");
-    // s068: the colour -- Image > Mode, Assign / Convert to Profile.
-    auto mode = Gio::Menu::create();
-    mode->append("RGB Colour", "win.mode-rgb");
-    mode->append("Grayscale", "win.mode-gray");
-    mode->append("CMYK Colour", "win.mode-cmyk");
-    mode->append("Lab Colour", "win.mode-lab");
-    image->append_submenu("Mode", mode);
-    image->append("Assign Profile…", "win.profile-assign");
-    image->append("Convert to Profile…", "win.profile-convert");
-    // s011 m3: the whole canvas turned.
-    auto turn = Gio::Menu::create();
-    turn->append("180°", "win.canvas-180");
-    turn->append("90° Clockwise", "win.canvas-cw");
-    turn->append("90° Counter Clockwise", "win.canvas-ccw");
-    turn->append("Arbitrary…", "win.canvas-rotate");
-    turn->append("Flip Canvas Horizontal", "win.canvas-flip-h");
-    turn->append("Flip Canvas Vertical", "win.canvas-flip-v");
-    image->append_submenu("Image Rotation", turn);
-    // s078: the autos, above Adjustments (Photoshop's place).
-    auto autos = Gio::Menu::create();
-    autos->append("Auto Tone", "win.auto-tone");
-    autos->append("Auto Contrast", "win.auto-contrast");
-    autos->append("Auto Color", "win.auto-color");
-    autos->append("Auto White Balance", "win.auto-white");
-    image->append_section(autos);
-    // s013: Image > Adjustments -- on the pixels, for good.
-    auto adj = Gio::Menu::create();
-    for (const auto k : core::adjust::kinds())
-        adj->append(std::string(core::adjust::label(k)) + (core::adjust::settingless(k) ? "" : "…"), "win.adjust-apply-" + std::string(core::adjust::key(k)));
-    image->append_submenu("Adjustments", adj);
-    // s014: the Filter menu -- on the pixels, for good (Photoshop's submenus).
-    auto filt = Gio::Menu::create();
-    auto again = Gio::Menu::create();
+    auto sl = submenu(l_look, "Smart Layer");   // s082
+    sl->append("Convert to Smart Layer", "win.smart-convert");
+    sl->append("Edit Contents", "win.smart-edit");   // s083
+    sl->append("Replace Contents…", "win.smart-replace");
+    sl->append("Update Modified Content", "win.smart-update");
+    sl->append("Embed Linked", "win.smart-embed");
+    sl->append("Rasterize", "win.smart-rasterize");
+    auto l_end = section(layer);
+    l_end->append("Rasterize Type", "win.text-rasterize");   // s046
+    auto mg = submenu(l_end, "Merge");   // s096: merge and flatten
+    mg->append("Merge Down", "win.layer-merge-down");
+    mg->append("Merge Visible", "win.layer-merge-visible");
+    mg->append("Stamp Visible", "win.layer-stamp-visible");
+    mg->append("Flatten Image", "win.layer-flatten");
+
+    // ── Filter (s014): on the pixels, for good (Photoshop's submenus) ──
+    auto filt = submenu(work, "Filter");
+    auto again = section(filt);
     again->append("Last Filter", "win.filter-last");
     again->append("Last Filter's Settings…", "win.filter-last-dialog");
-    filt->append_section(again);
-    auto liq = Gio::Menu::create();   // s076
-    liq->append("Liquify…", "win.liquify");
-    filt->append_section(liq);
-    auto groups = Gio::Menu::create();
+    section(filt)->append("Liquify…", "win.liquify");   // s076
+    auto groups = section(filt);
     for (const char* g : {"Blur", "Distort", "Noise", "Pixelate", "Render", "Sharpen", "Stylize", "Other"}) {
-        auto gm = Gio::Menu::create();
+        auto gm = submenu(groups, g);
         for (const auto k : core::filter::kinds())
             if (core::filter::group(k) == g)
                 gm->append(std::string(core::filter::label(k)) + "…", "win.filter-" + std::string(core::filter::key(k)));
-        groups->append_submenu(g, gm);
     }
-    filt->append_section(groups);
-    auto view = Gio::Menu::create();
-    view->append("Zoom In", "win.zoom-in");
-    view->append("Zoom Out", "win.zoom-out");
-    view->append("Fit on Screen", "win.zoom-fit");
-    view->append("Actual Size (100%)", "win.zoom-actual");
-    view->append("Hide / Show Panels", "win.toggle-panels");
-    view->append("Rulers", "win.view-rulers");   // s031
-    {   // s069: soft proofing
-        auto pr = Gio::Menu::create();
-        pr->append("Proof Setup…", "win.proof-setup");
-        pr->append("Proof Colors", "win.view-proof");
-        pr->append("Gamut Warning", "win.view-gamut");
-        view->append_section(pr);
-    }
-    auto guides = Gio::Menu::create();   // s032
+
+    // ── View: zoom, the workspace, the press check ──
+    auto view = submenu(look, "View");
+    auto v_zoom = section(view);
+    v_zoom->append("Zoom In", "win.zoom-in");
+    v_zoom->append("Zoom Out", "win.zoom-out");
+    v_zoom->append("Fit on Screen", "win.zoom-fit");
+    v_zoom->append("Actual Size (100%)", "win.zoom-actual");
+    auto v_show = section(view);
+    v_show->append("Hide / Show Panels", "win.toggle-panels");
+    v_show->append("Rulers", "win.view-rulers");   // s031
+    v_show->append("Show / Hide Path Outline", "win.path-outline");   // s035
+    auto guides = submenu(v_show, "Guides");   // s032
     guides->append("Show / Hide Guides", "win.view-guides");
     guides->append("Lock / Unlock Guides", "win.guides-lock");
     guides->append("Snap On / Off", "win.guides-snap");
     guides->append("Clear Guides", "win.guides-clear");
-    guides->append("Show / Hide Path Outline", "win.path-outline");   // s035
-    view->append_section(guides);
-    auto sub = Gio::Menu::create();
-    sub->append_submenu("Image", image);
-    sub->append_submenu("Layer", layer);
-    sub->append_submenu("Filter", filt);
-    sub->append_submenu("Select", sel);
-    sub->append_submenu("View", view);
-    menu->append_section(sub);
+    auto v_proof = section(view);   // s069: soft proofing
+    v_proof->append("Proof Setup…", "win.proof-setup");
+    v_proof->append("Proof Colors", "win.view-proof");
+    v_proof->append("Gamut Warning", "win.view-gamut");
 
-    auto diag = Gio::Menu::create();
+    // ── the app ──
+    app->append("Find a Command", "win.command-palette");
+    auto help = submenu(app, "Help");
+    auto h_learn = section(help);
+    h_learn->append("Keyboard Shortcuts", "win.shortcuts");
+    h_learn->append("Open Demo", "win.open-demo");   // s009: the demo no longer opens at launch
+    auto diag = submenu(section(help), "Diagnostics");
     diag->append("Dump registry", "win.dump-registry");
     diag->append("Slow job: Sort by Name (3 s)", "win.layer-sort-slow");
-    auto diag_sec = Gio::Menu::create();
-    diag_sec->append_submenu("Diagnostics", diag);
-    menu->append_section(diag_sec);
-
-    auto app = Gio::Menu::create();
-    app->append("Find a Command", "win.command-palette");
-    app->append("Open Demo", "win.open-demo");   // s009: the demo no longer opens at launch
-    app->append("Keyboard Shortcuts", "win.shortcuts");
-    app->append("About Klimt", "win.about");
+    section(help)->append("About Klimt", "win.about");
     app->append("Quit", "win.quit");
-    menu->append_section(app);
     return menu;
 }
 
