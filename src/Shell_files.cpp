@@ -1084,6 +1084,13 @@ void Shell::note_recent(const std::string& path) {
     sync_recents();
 }
 
+std::string Shell::menu_short(const std::string& text, std::size_t most) {
+    const Glib::ustring t = Glib::ustring(text).make_valid();   // a file name may not be UTF-8
+    if (t.size() <= most) return t.raw();
+    const std::size_t tail = (most - 1) / 2, head = most - 1 - tail;   // the end kept: "-v12.klimt"
+    return t.substr(0, head).raw() + "\u2026" + t.substr(t.size() - tail).raw();
+}
+
 void Shell::sync_recents() {
     if (!m_recent_menu) return;
     m_recent_menu->remove_all();
@@ -1091,7 +1098,10 @@ void Shell::sync_recents() {
     for (const auto& p : m_recents) {
         // The name, then its folder (two files of one name told apart); a
         // menu label's "_" is a mnemonic, so doubled.
-        std::string label = fs::path(p).filename().string() + "   " + fs::path(p).parent_path().filename().string();
+        // s102 (Scott): each shortened -- the widest row of any submenu sets
+        // the width of the whole main menu.
+        std::string label = menu_short(fs::path(p).filename().string(), 24) + "   " +
+                            menu_short(fs::path(p).parent_path().filename().string(), 12);
         for (std::size_t i = 0; (i = label.find('_', i)) != std::string::npos; i += 2) label.insert(i, "_");
         auto item = Gio::MenuItem::create(label, "");
         item->set_action_and_target("win.open-recent", Glib::Variant<Glib::ustring>::create(p));
