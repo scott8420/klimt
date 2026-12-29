@@ -94,6 +94,18 @@ void Shell::build_shell() {  // zone: header + rail | strip/canvas | dock + stat
 
     m_menu_button.set_icon_name("open-menu-symbolic");
     m_menu_button.set_menu_model(build_menu());
+    // s103 (Scott): submenus appear at once -- GTK slides each one in over
+    // 200 ms, felt at every step down. The popover is built once and kept, so
+    // this holds. No stack found (GTK changed inside): the slide stays.
+    if (auto* pop = m_menu_button.get_popover()) {
+        const std::function<Gtk::Stack*(Gtk::Widget*)> stack_in = [&](Gtk::Widget* w) -> Gtk::Stack* {
+            if (auto* s = dynamic_cast<Gtk::Stack*>(w)) return s;
+            for (auto* c = w->get_first_child(); c; c = c->get_next_sibling())
+                if (auto* s = stack_in(c)) return s;
+            return nullptr;
+        };
+        if (auto* s = stack_in(pop)) s->set_transition_type(Gtk::StackTransitionType::NONE);
+    }
     m_menu_button.set_tooltip_text("Main menu");
     header->pack_end(m_menu_button);
     // s054 (Scott): no Export button here -- File > Export (Ctrl+Shift+E) is enough.
